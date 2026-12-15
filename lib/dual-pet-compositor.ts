@@ -49,10 +49,12 @@ const HAIR_TINTS: KissTintEntry[] = [
   { ref: [0, 0, 0], color: null },
 ];
 async function composeHair(lineSrc: string, colorSrc: string, colors: PetColors): Promise<string> {
-  const [line, mask] = await Promise.all([loadImage(lineSrc), loadImage(colorSrc).catch(() => null)]);
+  const lineSrcWithVersion = `${lineSrc}?v=${PARTS_ASSET_VERSION}`;
+  const colorSrcWithVersion = `${colorSrc}?v=${PARTS_ASSET_VERSION}`;
+  const [line, mask] = await Promise.all([loadImage(lineSrcWithVersion), loadImage(colorSrcWithVersion).catch(() => null)]);
   const [canvas, context] = canvasOf();
   if (mask) {
-    const block = await composeKissLayer(colorSrc, HAIR_TINTS, colors);
+    const block = await composeKissLayer(colorSrcWithVersion, HAIR_TINTS, colors);
     context.drawImage(await loadImage(block), 0, 0, 384, 384);
   }
   context.drawImage(line, 0, 0, 384, 384);
@@ -60,7 +62,8 @@ async function composeHair(lineSrc: string, colorSrc: string, colors: PetColors)
 }
 /** The long-hair back is a flat colour block (no line art of its own). */
 async function composeHairBack(colorSrc: string, colors: PetColors): Promise<string> {
-  return composeKissLayer(colorSrc, HAIR_TINTS, colors);
+  const colorSrcWithVersion = `${colorSrc}?v=${PARTS_ASSET_VERSION}`;
+  return composeKissLayer(colorSrcWithVersion, HAIR_TINTS, colors);
 }
 
 /** Clothing is composed from a clean line layer and four fill masks. The
@@ -69,13 +72,13 @@ async function composeHairBack(colorSrc: string, colors: PetColors): Promise<str
 async function composeClothing(id: string, colors: PetColors): Promise<string> {
   const base = `/dual-pet/parts/a/cloth-${id}`;
   const [line, main, secondary, accent, skin, trim, extra] = await Promise.all([
-    loadImage(`${base}-line.png`),
-    loadImage(`${base}-main.png`),
-    loadImage(`${base}-secondary.png`),
-    loadImage(`${base}-accent.png`),
-    loadImage(`${base}-skin.png`),
-    loadImage(`${base}-trim.png`).catch(() => null),
-    loadImage(`${base}-extra.png`).catch(() => null),
+    loadImage(`${base}-line.png?v=${PARTS_ASSET_VERSION}`),
+    loadImage(`${base}-main.png?v=${PARTS_ASSET_VERSION}`),
+    loadImage(`${base}-secondary.png?v=${PARTS_ASSET_VERSION}`),
+    loadImage(`${base}-accent.png?v=${PARTS_ASSET_VERSION}`),
+    loadImage(`${base}-skin.png?v=${PARTS_ASSET_VERSION}`),
+    loadImage(`${base}-trim.png?v=${PARTS_ASSET_VERSION}`).catch(() => null),
+    loadImage(`${base}-extra.png?v=${PARTS_ASSET_VERSION}`).catch(() => null),
   ]);
   const [canvas, context] = canvasOf();
   const paintMask = (mask: HTMLImageElement, color: string) => {
@@ -135,8 +138,8 @@ async function composeIris(maskSrc: string, eyeColor: string): Promise<string | 
 
 async function composeFeatures(src: string, id: string, colors: PetColors): Promise<string> {
   const [line, iris] = await Promise.all([
-    loadImage(src),
-    composeIris(`/dual-pet/parts/a/feat-${id}-iris.png`, colors.eyes),
+    loadImage(`${src}?v=${PARTS_ASSET_VERSION}`),
+    composeIris(`/dual-pet/parts/a/feat-${id}-iris.png?v=${PARTS_ASSET_VERSION}`, colors.eyes),
   ]);
   const [canvas, context] = canvasOf();
   if (iris) context.drawImage(await loadImage(iris), 0, 0, 384, 384);
@@ -147,6 +150,8 @@ async function composeFeatures(src: string, id: string, colors: PetColors): Prom
 /** Bump when expression art is replaced under the same file names, otherwise
  *  WebView keeps showing the previously cached face. */
 const EXPRESSION_ASSET_VERSION = "2026-12-11";
+/** Bump when hair/clothing/features/accessory part PNGs are replaced under the same file names. */
+const PARTS_ASSET_VERSION = "2025-01-15";
 /** Expression variants per mood, with the ones that have their own iris block.
  *  Closed-eye and heart-pupil variants are complete as line art and carry no
  *  mask. */
@@ -203,7 +208,7 @@ async function composeHammer(color: string): Promise<string> {
 
 async function composeAccessory(src: string | null): Promise<string> {
   if (!src) return "";
-  const image = await loadImage(src);
+  const image = await loadImage(`${src}?v=${PARTS_ASSET_VERSION}`);
   const [canvas, context] = canvasOf();
   context.drawImage(image, 0, 0, 384, 384);
   return dataUrl(canvas);
