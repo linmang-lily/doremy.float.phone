@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { isTouchShellViewport } from "@/lib/device-compatibility";
 import { shouldRequestPwaFullscreen } from "@/lib/pwa-display-mode";
 
 /**
@@ -13,10 +14,9 @@ import { shouldRequestPwaFullscreen } from "@/lib/pwa-display-mode";
  */
 export function AndroidFullscreen() {
   useEffect(() => {
-    const isMobile = window.matchMedia(
-      "(max-width: 500px) and (hover: none) and (pointer: coarse)"
-    ).matches;
-    if (!isMobile) return;
+    /* 用统一的触屏判断：原来写死 max-width:500px，平板/折叠屏展开态
+       （短边 ≥520）拿不到全屏兜底，页面永远露着地址栏。 */
+    if (!isTouchShellViewport()) return;
 
     function tryFullscreen() {
       if (!shouldRequestPwaFullscreen()) return;

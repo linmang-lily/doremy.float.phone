@@ -3,7 +3,7 @@
 import { Component, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
 
 import { updateStatusBarTone } from "@/lib/bg-tone";
-import { loadDeviceCompatibilitySettings } from "@/lib/device-compatibility";
+import { isTouchShellViewport, loadDeviceCompatibilitySettings } from "@/lib/device-compatibility";
 import { startDiaryEntryTimerService, stopDiaryEntryTimerService } from "@/lib/diary-entry-timer-service";
 import { startFollowUpService, stopFollowUpService } from "@/lib/follow-up-service";
 import { startJointFundScheduler } from "@/lib/economy/joint-fund-scheduler";
@@ -1146,7 +1146,7 @@ function useAndroidCaretKeyboardLift() {
       return;
     }
 
-    const mobileMq = window.matchMedia("(max-width: 500px) and (hover: none) and (pointer: coarse)");
+    const isTouchViewport = isTouchShellViewport;
     const viewport = window.visualViewport;
     let focusedElement: HTMLElement | null = null;
     let raf = 0;
@@ -1166,7 +1166,7 @@ function useAndroidCaretKeyboardLift() {
     const update = () => {
       raf = 0;
       const element = focusedElement;
-      if (!element || document.activeElement !== element || !mobileMq.matches || !viewport) {
+      if (!element || document.activeElement !== element || !isTouchViewport() || !viewport) {
         applyLift(0);
         return;
       }
@@ -1258,8 +1258,9 @@ function useAndroidNativeKeyboardViewport() {
     if (!/Android/i.test(navigator.userAgent)) {
       return;
     }
-    const mobileMq = window.matchMedia("(max-width: 500px) and (hover: none) and (pointer: coarse)");
-    if (!mobileMq.matches) {
+    /* 触屏设备都要做键盘避让（原判断写死 max-width:500px，平板/折叠屏永不匹配，
+       键盘弹出时壳高不同步、输入栏被压住）。 */
+    if (!isTouchShellViewport()) {
       return;
     }
 
@@ -1269,7 +1270,7 @@ function useAndroidNativeKeyboardViewport() {
 
     const apply = () => {
       raf = 0;
-      if (!mobileMq.matches) {
+      if (!isTouchShellViewport()) {
         return;
       }
       // innerHeight 明显小于历史最大值 = 键盘已让浏览器原生压缩布局视口。
@@ -1292,6 +1293,13 @@ function useAndroidNativeKeyboardViewport() {
         root.style.setProperty("--phone-screen-height", `${Math.round(referenceHeight / Math.max(0.75, compatibility.uiScale || 1) + drop / compatibilityScale)}px`);
       } else {
         root.style.setProperty("--phone-screen-height", `${Math.round((window.innerHeight + drop) / compatibilityScale)}px`);
+      }
+      if (keyboardResized) {
+        /* 键盘压缩视口后，大屏触屏档按「完整视口」算出的居中偏移已经不成立：
+           留着它会让输入栏被顶离键盘（用户反馈的「输入框沉底」）。
+           键盘期间壳贴顶，避让交给上面的高度同步。 */
+        root.style.removeProperty("--compat-letterbox-x");
+        root.style.removeProperty("--compat-letterbox-y");
       }
     };
 
@@ -5304,7 +5312,12 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#121110;color:rgb
                       : "phone-workspace"
                 }
                 style={{
-                  touchAction: activeApp ? undefined : editMode ? "none" : "pan-y",
+                  /* 桌面翻页靠 JS 监听横向 pointermove 平移 swipe-layer，不是原生滚动。
+                     这里原先写 pan-y，浏览器认为横向手势"不归它管"，
+                     在 Android WebView 上会在手指刚横向移动时发 pointercancel
+                     把翻页手势掐断（表现为「桌面左右划不动」）。
+                     桌面态必须是 none：纵横两个方向都交给 JS 判断。 */
+                  touchAction: activeApp ? undefined : editMode ? "none" : "none",
                   ...(!desktopReady && !activeApp ? { visibility: "hidden" } : {}),
                 }}
                 onPointerDown={handleSwipeStart}

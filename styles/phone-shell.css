@@ -337,9 +337,15 @@
   flex: 0 0 100%;
   width: 100%;
   -webkit-touch-callout: none;
-  /* 所有手机宽度共用流式网格，不再针对单一设计稿尺寸/机型单独缩放。 */
-  --slot-size: clamp(48px, calc((100vw - 96px) / 4), 66px);
-  --slot-gap-x: clamp(8px, 5vw, 20px);
+  /* 所有手机宽度共用流式网格，不再针对单一设计稿尺寸/机型单独缩放。
+     尺寸基准必须是「壳内逻辑宽」（--phone-screen-width），不能用 100vw：
+     大屏触屏档会把壳等比缩放（--compat-layout-scale）并可能居中留白，
+     此时 100vw 是真实视口宽（如 1180px），算出的格子会是壳宽的 3 倍，
+     图标直接溢出、和组件叠在一起。--phone-screen-width 由
+     lib/device-compatibility.ts 注入，未设置时回退到 100vw（纯浏览器/桌面）。 */
+  --home-layout-width: var(--phone-screen-width, 100vw);
+  --slot-size: clamp(48px, calc((var(--home-layout-width) - 96px) / 4), 66px);
+  --slot-gap-x: clamp(8px, calc(var(--home-layout-width) * 0.05), 20px);
   --slot-gap-y: var(--home-row-gap-y);
   --slot-icon-width: min(62px, var(--slot-size));
   --slot-icon-height: min(62px, var(--slot-size));
@@ -348,6 +354,10 @@
   margin-top: 2px;
   display: grid;
   grid-template-columns: repeat(4, var(--slot-size));
+  /* 行高保持「6 行均分可用高度」：手机竖屏观感不变（实测行高≈95px）。
+     大屏全屏下的挤爆问题不在行高公式，而是壳的逻辑高度被算成了 270px
+     （见 lib/device-compatibility.ts 的大屏触屏档：已改为先保证逻辑高度 ≥700
+     再等比缩放），所以这里不需要也不应该改动行高策略。 */
   grid-template-rows: repeat(6, minmax(0, 1fr));
   column-gap: var(--slot-gap-x);
   row-gap: var(--slot-gap-y);
@@ -823,7 +833,9 @@
   /* 宽度随图标数量自适应：只有 3 个时 dock 就窄一格，不再留空位。
      --dock-count 由 JS 按当前 dock 图标数注入（缺省 4，保证首帧/SSR 观感不变）。 */
   --dock-count: 4;
-  --slot-size: clamp(56px, calc((100vw - 108px) / 4), 66px);
+  /* 同 .icon-grid：基准用壳内逻辑宽，避免大屏缩放时 dock 被撑成 3 倍宽。 */
+  --home-layout-width: var(--phone-screen-width, 100vw);
+  --slot-size: clamp(56px, calc((var(--home-layout-width) - 108px) / 4), 66px);
   --slot-gap-x: 20px;
   margin-top: 8px;
   margin-bottom: var(--home-dock-lift);
@@ -1057,8 +1069,11 @@
 @media (hover: none) {
   .icon-grid,
   .dock {
-    --slot-size: clamp(48px, calc((100vw - 96px) / 4), 66px);
-    --slot-gap-x: clamp(8px, 5vw, 20px);
+    /* 与桌面网格同源：基准是壳内逻辑宽（--phone-screen-width），不是 100vw。
+       大屏触屏档下 100vw 远大于壳宽，会把格子算成数倍尺寸。 */
+    --home-layout-width: var(--phone-screen-width, 100vw);
+    --slot-size: clamp(48px, calc((var(--home-layout-width) - 96px) / 4), 66px);
+    --slot-gap-x: clamp(8px, calc(var(--home-layout-width) * 0.05), 20px);
     --slot-icon-width: min(62px, var(--slot-size));
     --slot-icon-height: min(62px, var(--slot-size));
   }
@@ -1117,6 +1132,9 @@
     height: 100lvh;
     padding: 0;
     display: flex;
+    /* 居中由 .phone-shell-wrap 上的 --compat-letterbox-x/y translate 负责
+       （见 lib/device-compatibility.ts 的 setLetterbox），这里保持左上对齐，
+       避免两套偏移叠加。 */
     justify-content: flex-start;
     align-items: flex-start;
     overflow: hidden;
@@ -1140,7 +1158,10 @@
        .app-root 被裁掉，底部栏随之顶回可视区。上移量可在「状态栏」弹窗里按设备调节，
        让它约等于真实状态栏高度即可铺满。0 = 不上移（iOS 等能全屏的浏览器保持 0）。 */
     margin-top: calc(-1 * var(--status-bar-drop, 0px));
-    transform: translate3d(0, calc(-1 * var(--mobile-keyboard-lift, 0px)), 0) scale(var(--compat-layout-scale, 1));
+    /* 大屏触屏档在横屏平板下会被等比缩小（见 lib/device-compatibility.ts）：
+       --compat-letterbox-x/y 是视觉像素的居中偏移，只在壳没铺满视口时才有值，
+       默认 0px，对手机端完全无影响。 */
+    transform: translate3d(var(--compat-letterbox-x, 0px), calc(var(--compat-letterbox-y, 0px) - var(--mobile-keyboard-lift, 0px)), 0) scale(var(--compat-layout-scale, 1));
     /* 移除 transform 过渡动画：Android 键盘弹出后该过渡会让 .phone-shell-wrap 在
        点击交互期间持续移动（pointerdown→pointerup 间按钮被顶走数十像素），导致
        Chrome 判断 pointerdown 与 pointerup 命中不同元素、click 落到 app-root 而
@@ -1477,10 +1498,12 @@
   background: color-mix(in srgb, var(--c-home-label, #ffffff) 85%, transparent);
 }
 
-/* 大屏触控设备（平板/折叠屏展开态）也支持兼容性缩放；小屏手机由上面的键盘感知规则处理。 */
+/* 大屏触控设备（平板/折叠屏展开态）也支持兼容性缩放；小屏手机由上面的键盘感知规则处理。
+   注意这里必须保留 --compat-letterbox-x/y 居中偏移：横屏平板的壳按高度下限缩放后
+   铺不满视口，少了这层 translate 壳会贴在左上角、右边和下方大片空白。 */
 @media (min-width: 501px) and (hover: none) {
   .phone-shell-wrap {
-    transform: scale(var(--compat-layout-scale, 1));
+    transform: translate3d(var(--compat-letterbox-x, 0px), var(--compat-letterbox-y, 0px), 0) scale(var(--compat-layout-scale, 1));
     transform-origin: top left;
   }
 }
