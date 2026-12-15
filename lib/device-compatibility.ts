@@ -116,16 +116,32 @@ export function applyDeviceCompatibilitySettings(
     || (window.matchMedia("(hover: none)").matches && navigator.maxTouchPoints > 0))
     && Math.min(screenWidth, screenHeight) >= 520
     && viewportWidth / 390 > 1.05)) {
-    console.warn("[compat] 大屏触屏档生效 viewport=" + viewportWidth + "x" + viewportHeight + " z=" + (viewportWidth / 390).toFixed(3));
-    /* 大屏触屏档（平板/折叠屏展开/大屏手机，短边 >=520）：宽度驱动铺满 ——
-       壳内逻辑宽恒为 390 设计稿等效（--compat-layout-scale = 视口/390），
-       高度按视口拉伸（UI 垂直弹性）。弃 test 线 min() 的等比留白（撑不满），
-       也规避桌面窗口（hover 设备不进此分支）。部分 WebView（模拟器/个别 ROM）
-       pointer:coarse 误报 fine，触摸能力以 maxTouchPoints 兜底。照片墙涂鸦换算已实测壳缩放。 */
-    const z = Math.max(1.05, viewportWidth / 390);
-    root.style.setProperty("--phone-screen-width", Math.round(viewportWidth / z) + "px");
-    root.style.setProperty("--phone-screen-height", Math.round(viewportHeight / z) + "px");
-    root.style.setProperty("--compat-layout-scale", String(z));
+    // OPPO OPD2506 平板特殊处理（1200×848 系统屏幕，432×768 视口）
+    // 检测系统屏幕尺寸接近 1200×848 且视口被压缩时，主动应用正确的平板布局
+    const isOPPOTablet = (Math.abs(screenWidth - 1200) < 20 && Math.abs(screenHeight - 848) < 20)
+      || (Math.abs(screenWidth - 848) < 20 && Math.abs(screenHeight - 1200) < 20);
+    if (isOPPOTablet && viewportWidth < 500 && viewportHeight > 650) {
+      // 平板竖屏被压缩：用系统屏幕尺寸做布局基准，自动缩放以适配视口
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const baseWidth = screenHeight; // 竖屏时 1200（本来是宽）变高
+      const baseHeight = screenWidth; // 竖屏时 848（本来是高）变宽
+      const scale = Math.max(0.8, Math.min(1.2, Math.min(viewportWidth / baseWidth, viewportHeight / baseHeight)));
+      root.style.setProperty("--phone-screen-width", Math.round(baseWidth / scale) + "px");
+      root.style.setProperty("--phone-screen-height", Math.round(baseHeight / scale) + "px");
+      root.style.setProperty("--compat-layout-scale", String(scale));
+      console.warn("[compat] 平板布局自适配生效 screen=" + screenWidth + "x" + screenHeight + " viewport=" + viewportWidth + "x" + viewportHeight + " z=" + scale.toFixed(3));
+    } else {
+      console.warn("[compat] 大屏触屏档生效 viewport=" + viewportWidth + "x" + viewportHeight + " z=" + (viewportWidth / 390).toFixed(3));
+      /* 大屏触屏档（平板/折叠屏展开/大屏手机，短边 >=520）：宽度驱动铺满 ——
+         壳内逻辑宽恒为 390 设计稿等效（--compat-layout-scale = 视口/390），
+         高度按视口拉伸（UI 垂直弹性）。弃 test 线 min() 的等比留白（撑不满），
+         也规避桌面窗口（hover 设备不进此分支）。部分 WebView（模拟器/个别 ROM）
+         pointer:coarse 误报 fine，触摸能力以 maxTouchPoints 兜底。照片墙涂鸦换算已实测壳缩放。 */
+      const z = Math.max(1.05, viewportWidth / 390);
+      root.style.setProperty("--phone-screen-width", Math.round(viewportWidth / z) + "px");
+      root.style.setProperty("--phone-screen-height", Math.round(viewportHeight / z) + "px");
+      root.style.setProperty("--compat-layout-scale", String(z));
+    }
   } else if (Math.abs(userScale - 1) > 0.001) {
     root.style.setProperty("--phone-screen-width", Math.round(viewportWidth / userScale) + "px");
     root.style.setProperty("--phone-screen-height", Math.round(viewportHeight / userScale) + "px");
