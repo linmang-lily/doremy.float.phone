@@ -2372,9 +2372,24 @@ function cloudJsonResponse(status, payload) {
 
 function buildCloudEnv(body) {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  
+  // 读取新版 SUPABASE_SECRET_KEYS（JSON 字典），取 default 字段
+  let serviceRoleKey = "";
+  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
+  if (secretKeysJson) {
+    try {
+      const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
+      serviceRoleKey = secretKeys.default || "";
+    } catch {
+      // 解析失败降级到旧环境变量（兼容过渡期）
+      serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    }
+  } else {
+    serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  }
+  
   if (!supabaseUrl || !serviceRoleKey) {
-    throw new Error("missing_supabase_env: 未读到 SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY，请确认函数部署在你自己的 Supabase 项目里。");
+    throw new Error("missing_supabase_env: 未读到 SUPABASE_URL / SUPABASE_SECRET_KEYS（新版）或 SUPABASE_SERVICE_ROLE_KEY（旧版），请确认函数部署在你自己的 Supabase 项目里。");
   }
   return {
     SUPABASE_URL: supabaseUrl,
