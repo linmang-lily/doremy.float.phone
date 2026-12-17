@@ -241,6 +241,7 @@ function injectImageAtMarker(
   if (providerKind === "anthropic") {
     for (const message of Array.isArray(body.messages) ? body.messages : []) {
       const record = message as { content?: unknown };
+      // 简单文本消息的 content 是字符串：先升级成分段数组再注图
       if (typeof record.content === "string" && record.content.includes(marker)) {
         const split = splitText(record.content);
         if (!split) continue;
