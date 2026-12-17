@@ -372,7 +372,22 @@ Deno.serve(async (request: Request) => {
   if (request.method !== "POST") return json({ ok: false, error: "只支持 POST。" }, 405);
 
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  
+  // 读取新版 SUPABASE_SECRET_KEYS（JSON 字典），取 default 字段
+  let serviceKey = "";
+  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
+  if (secretKeysJson) {
+    try {
+      const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
+      serviceKey = secretKeys.default || "";
+    } catch {
+      // 解析失败降级到旧环境变量（兼容过渡期）
+      serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    }
+  } else {
+    serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  }
+  
   if (!supabaseUrl || !serviceKey) return json({ ok: false, error: "Supabase 环境缺失。" }, 503);
 
   const restHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
