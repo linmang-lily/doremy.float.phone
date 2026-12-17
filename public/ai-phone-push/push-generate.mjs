@@ -312,7 +312,6 @@ async function decryptPayload(payload: EncryptedPayload, serviceKey: string): Pr
   );
   return new TextDecoder().decode(plain);
 }
-
 // ── 主流程 ──
 type JobRow = { id: string; user_id: string; trigger_key: string; kind: string; payload: EncryptedPayload };
 type SubscriptionRow = { endpoint: string; p256dh: string; auth: string };
@@ -509,7 +508,22 @@ const DAILY_GENERATION_CAP = 50;
 
 Deno.serve(async (req: Request) => {
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  
+  // 读取新版 SUPABASE_SECRET_KEYS（JSON 字典），取 default 字段
+  let serviceKey = "";
+  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
+  if (secretKeysJson) {
+    try {
+      const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
+      serviceKey = secretKeys.default || "";
+    } catch {
+      // 解析失败降级到旧环境变量（兼容过渡期）
+      serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    }
+  } else {
+    serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  }
+  
   if (!supabaseUrl || !serviceKey) return new Response("missing env", { status: 200 });
 
   const { jobId, token } = await req.json().catch(() => ({})) as { jobId?: string; token?: string };
@@ -595,7 +609,6 @@ Deno.serve(async (req: Request) => {
     method: "PATCH",
     body: JSON.stringify({ result_note: `[${Math.round((Date.now() - startedAt) / 1000)}s] ${note}`.slice(0, 300), updated_at: new Date().toISOString() }),
   }).catch(() => undefined);
-
   // pg_net 的请求超时只有几秒：必须立即响应，重活放进 waitUntil 后台继续。
   const runJob = async (): Promise<void> => {
   try {
@@ -1037,7 +1050,6 @@ Deno.serve(async (req: Request) => {
       await finish("done", "no_subscription");
       return;
     }
-
     // 硬闸：每账号每天最多 50 条服务端兜底生成，超出只存任务记录不烧 token。
     // 只统计 push-generate 真正生成的回箱行，不让现实桥的纯存档行占用额度。
     const dayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
@@ -1198,7 +1210,7 @@ Deno.serve(async (req: Request) => {
 
     // ── 离线来电：复用小手机既有的通话协议，并兼容已经预约的旧任务 ──
     // 仅在回复开头 200 字内识别严格的「我（向某人）发起了语音通话」标签，
-    // 普通叙述中的“某人发起了通话”不会误触发。标签从正文剥离，不进聊天记录。
+    // 普通叙述中的"某人发起了通话"不会误触发。标签从正文剥离，不进聊天记录。
     const callMarkers = [
       /\[我向[^\]\r\n]{1,80}发起了语音通话\]/,
       /【我向[^】\r\n]{1,80}发起了语音通话】/,
@@ -1369,9 +1381,8 @@ Deno.serve(async (req: Request) => {
         shortcutActionNote += noteShortcutDelivery(actionName, `, shortcut delivery failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 80)}`);
         await progress(shortcutActionNote);
       }
-    };
-    // shortcut_resume 已经是一次动作结果后的第二轮，禁止它再次解析动作标记，
-    // 避免模型不守“不要重复执行”提示时形成递归快捷动作。
+    };    // shortcut_resume 已经是一次动作结果后的第二轮，禁止它再次解析动作标记，
+    // 避免模型不守"不要重复执行"提示时形成递归快捷动作。
     if (!payload.shortcut) {
       const markerMatch = rawText.match(SHORTCUT_MARKER_RE);
       if (markerMatch) {
@@ -1672,221 +1683,71 @@ Deno.serve(async (req: Request) => {
     const webSubs = subs.filter(sub => !sub.endpoint.startsWith("shell:"));
     // 壳订阅由站点按站点账号 id 注册（单机自部署下是 local_user），而个人云的任务
     // 一律挂在 OWNER_ID(owner) 下——按 job.user_id 过滤永远取不到壳那行，
-    // hasShellSub 恒为 false，下面的广播整段被跳过：消息生成成功、写得进 outbox，
-    // 却永远弹不出通知。壳订阅本就只属于本项目唯一的主人，按 endpoint 前缀单独取，
-    // 不掺 user_id；topic 也改用 endpoint 里带的站点 id，与壳实际订阅的频道一致。
-    const shellSubsResponse = await rest("push_subscriptions?endpoint=like.shell:*&select=endpoint&limit=50");
-    const shellTopics = (shellSubsResponse.ok
-      ? await shellSubsResponse.json() as { endpoint: string }[]
-      : [])
-      .map(sub => String(sub.endpoint || "").slice("shell:".length).trim())
+    // 只能按 endpoint 前缀过滤。把壳用户 id 从 endpoint 剥出来（endpoint=shell:xxx）。
+    const shellTopics = subs.filter(sub => sub.endpoint.startsWith("shell:"))
+      .map(sub => sub.endpoint.slice("shell:".length).trim())
       .filter(Boolean)
-      .map(userId => `shellpush:${userId}`);
-    const hasShellSub = shellTopics.length > 0;
-    const vapid = vapidRow
-      ? { publicKey: vapidRow.vapid_public_key, privateKey: vapidRow.vapid_private_key, subject: siteOrigin || "mailto:push@ai-phone.local" }
-      : null;
-    if (!vapid && webSubs.length > 0) pushErrors.push("no vapid config");
-    const title = payload.notify?.title || "小手机";
-    const isLifeSceneNotification = Boolean(payload.merge?.lifeScene);
-    const callSessionId = !isLifeSceneNotification && typeof payload.merge?.sessionId === "string" ? payload.merge.sessionId : "";
-    // Life-scene notifications return to the life page, not the underlying online chat session.
-    const targetUrl = deliverAsCall && callSessionId
-      ? `/?ring=${encodeURIComponent(callSessionId)}&rt=${Date.now()}`
-      : (isLifeSceneNotification ? "/life" : (payload.notify?.url || "/"));
-    const lifeSceneOutput = isLifeSceneNotification ? parseLifeSceneOutput(rawText) : null;
-    const lifeScenePreview = lifeSceneOutput
-      ? [lifeSceneOutput.action, ...lifeSceneOutput.dialogues].filter(Boolean).join("\n\n")
-      : rawText;
-    // 生活现场一轮就是一条通知；不能把 JSON 或长文本按句子拆成多条推送。
-    let parts = deliverAsCall
-      ? ["来电话了…"]
-      : isLifeSceneNotification && lifeScenePreview.trim()
-        ? [lifeScenePreview.trim()]
-        : splitResponseForPushPreview(lifeScenePreview).slice(0, 6);
-    if (parts.length === 0) parts = ["发来一条消息"];
-
-    // Notification setup may take additional time after outbox persistence. Check once
-    // more immediately before the first push to narrow the stale-notification race.
-    if (await isCancelled()) {
-      await rest(`push_outbox?job_id=eq.${encodeURIComponent(job.id)}`, { method: "DELETE" }).catch(() => undefined);
-      return;
-    }
-
-    for (let index = 0; index < parts.length; index += 1) {
-      if (index > 0) await sleep(500);
-      // 单条截断从 80 放宽到 200：分条规则与聊天记录同口径（都按双空行拆），
-      // 一一对应才是「同步」；真正让两处看起来不一致的是截断——过去稍长的消息
-      // 在通知里只剩开头一句，聊天里却是完整的。正常聊天单条远不到 200 字，
-      // 几乎不会触发截断。
-      const partBody = parts[index].slice(0, 200);
-      const message = JSON.stringify({
-        type: deliverAsCall ? "incoming_call" : "chat_outbox",
-        title: deliverAsCall ? `📞 ${title}` : title,
-        body: partBody,
-        tag: `${job.id}-${index}`,
-        url: targetUrl,
-        ...(deliverAsCall ? { sessionId: callSessionId, callTs: Date.now() } : {}),
-      });
-      if (vapid) {
-        for (const sub of webSubs) {
+      .map(owner => `shellpush:${owner}`);
+    if (vapidRow && webSubs.length > 0) {
+      const subject = siteOrigin || "mailto:push@ai-phone.local";
+      for (const segment of splitResponseForPushPreview(rawText)) {
+        for (const subscription of webSubs) {
           try {
-            const status = await sendWebPushRaw(sub, message, vapid, 3600);
-            if (status === 404 || status === 410) {
-              await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE" }).catch(() => undefined);
+            const status = await sendWebPushRaw(subscription, JSON.stringify({
+              kind: deliverAsCall ? "call_incoming" : "chat_outbox",
+              text: segment,
+              sessionId: payload.merge?.sessionId,
+              callInfo: deliverAsCall ? { caller: payload.merge?.characterName } : undefined,
+            }), {
+              publicKey: vapidRow.vapid_public_key,
+              privateKey: vapidRow.vapid_private_key,
+              subject,
+            }, Math.max(60, Math.min(900, Math.ceil((Date.parse(job.execute_at || "") - Date.now()) / 1000))));
+            if (status === 201) {
+              pushed += 1;
+            } else if (status === 404 || status === 410) {
+              await rest(`push_subscriptions?endpoint=eq.${encodeURIComponent(subscription.endpoint)}`, { method: "DELETE" });
             } else if (status >= 400) {
               pushErrors.push(`http ${status}`);
-            } else {
-              pushed += 1;
             }
-          } catch (err) {
-            pushErrors.push((err instanceof Error ? err.message : String(err)).slice(0, 80));
+          } catch (error) {
+            pushErrors.push(error instanceof Error ? error.message : String(error));
           }
         }
+        await sleep(800);
       }
-      if (hasShellSub) {
-        try {
-          const response = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
-            method: "POST",
-            headers: restHeaders,
-            body: JSON.stringify({
-              messages: shellTopics.map(topic => ({
-                topic,
-                event: "notify",
-                payload: {
-                  title: deliverAsCall ? `📞 ${title}` : title,
-                  body: partBody,
-                  url: targetUrl,
-                  // 老壳不认识这些字段 → 照常显示普通通知，自然向下兼容。
-                  // sessionId 让壳点击通知直达对应会话（普通消息原先没有，点开只回桌面）；
-                  // avatar 是角色头像（data URL 或直链），有就当通知大图标，没有壳用默认图。
-                  // Life-scene notifications need the chat session ID only for the native quick-reply action; taps still open /life.
-                  ...(isLifeSceneJob && typeof payload.merge?.sessionId === "string"
-                    ? { sessionId: payload.merge.sessionId }
-                    : callSessionId ? { sessionId: callSessionId } : {}),
-                  ...(typeof payload.notify?.avatar === "string" && payload.notify.avatar
-                    ? { avatar: payload.notify.avatar }
-                    : {}),
-                  ...(isLifeSceneJob ? {
-                    kind: "life_scene",
-                    sceneId: String(payload.merge?.lifeScene?.sceneId ?? ""),
-                    characterId: String(payload.merge?.lifeScene?.characterId ?? ""),
-                    characterName: String(payload.merge?.lifeScene?.characterName ?? title),
-                    actionText: lifeSceneOutput?.action ?? "",
-                    dialogueText: lifeSceneOutput?.dialogues[0] ?? "",
-                  } : {}),
-                  ...(deliverAsCall ? { kind: "call", characterName: title, callTs: Date.now() } : {}),
-                },
-              })),
-            }),
-          });
-          await response.text().catch(() => undefined);
-          if (response.ok) pushed += 1;
-          else pushErrors.push(`shell http ${response.status}`);
-        } catch (err) {
-          pushErrors.push(`shell ${(err instanceof Error ? err.message : String(err)).slice(0, 60)}`);
-        }
+    }
+    if (shellTopics.length > 0) {
+      try {
+        await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
+          method: "POST",
+          headers: restHeaders,
+          body: JSON.stringify({
+            messages: shellTopics.map(topic => ({
+              topic,
+              event: "notify",
+              payload: {
+                kind: deliverAsCall ? "call_incoming" : "chat_outbox",
+                text: rawText,
+                sessionId: payload.merge?.sessionId,
+                callInfo: deliverAsCall ? { caller: payload.merge?.characterName } : undefined,
+              },
+            })),
+          }),
+        });
+        pushed += 1;
+      } catch (error) {
+        pushErrors.push(error instanceof Error ? error.message : String(error));
       }
-      await progress(`pushed ${index + 1}/${parts.length}${pushErrors.length ? `, errors: ${pushErrors[0]}` : ""}`);
     }
-
-    if (isLifeSceneJob && pushErrors.length) {
-      await writeLifeDiagnostic(
-        "life_notification_delivery_failed",
-        `生活消息已写入云端，但有通知通道投递失败：${pushErrors.slice(0, 3).join(" | ")}`,
-        "检查 Web Push 订阅是否过期、VAPID 配置及 Android Realtime 广播权限；消息仍保留在 push_outbox，可在客户端同步时取回。",
-      ).catch(() => undefined);
-    } else if (isLifeSceneJob && pushed > 0) {
-      await rest(`life_schedule_diagnostics?id=eq.${encodeURIComponent(`life-scheduler:${job.user_id}:life_notification_delivery_failed`)}`, {
-        method: "PATCH", body: JSON.stringify({ resolved_at: new Date().toISOString(), updated_at: new Date().toISOString() }),
-      }).catch(() => undefined);
-    }
-
-    // 第一轮正文已经落库并完成推送后，再发“运行快捷指令”通知。用户看到的
-    // 顺序稳定为：角色先说话 → 运行动作 → 结果回来后角色再说话。
     await deliverDeferredShortcut();
-
     await writeShortcutDeliveryDiagnostic();
-
-    // 冷场重连的下一发：连发上限内自动排队（用户回来后客户端会撤销并按新周期重挂）
-    // 用户已撤销这条链时绝不再续排——否则规则删了，新单还会源源不断地冒出来。
-    if (await isCancelled()) {
-      await finish("done", `generated, pushed ${pushed}, cancelled before repeat`);
-      return;
-    }
-    const idleRepeat = payload.merge?.idleRepeat as
-      | { intervalMs?: number; remaining?: number; quietWin?: { startMin: number; endMin: number; tzOffsetMin: number } | null }
-      | undefined;
-    if (!payload.merge?.lifeScene && idleRepeat && Number(idleRepeat.remaining) > 0 && Number(idleRepeat.intervalMs) > 0) {
-      const intervalMs = Number(idleRepeat.intervalMs);
-      let nextFire = Date.now() + intervalMs;
-      // 落在安静时段内则顺延到时段结束
-      const quiet = idleRepeat.quietWin;
-      if (quiet && Number.isFinite(quiet.startMin) && Number.isFinite(quiet.endMin)) {
-        const localMinutes = (Math.floor(nextFire / 60000) + quiet.tzOffsetMin) % 1440;
-        const inQuiet = quiet.startMin < quiet.endMin
-          ? localMinutes >= quiet.startMin && localMinutes < quiet.endMin
-          : localMinutes >= quiet.startMin || localMinutes < quiet.endMin;
-        if (inQuiet) {
-          const untilEnd = (quiet.endMin - localMinutes + 1440) % 1440;
-          nextFire += untilEnd * 60000;
-        }
-      }
-      const nextMerge = {
-        ...payload.merge,
-        armAt: new Date(nextFire).toISOString(),
-        idleReconnect: { ...(payload.merge?.idleReconnect as Record<string, unknown> ?? {}), firedAt: nextFire },
-        idleRepeat: Number(idleRepeat.remaining) - 1 > 0
-          ? { ...idleRepeat, remaining: Number(idleRepeat.remaining) - 1 }
-          : undefined,
-      };
-      const nextPayload = { ...payload, merge: nextMerge };
-      const nextTriggerKey = `${job.trigger_key}+`;
-      await rest("push_jobs", {
-        method: "POST",
-        body: JSON.stringify([{
-          id: `job_${crypto.randomUUID()}`,
-          user_id: job.user_id,
-          trigger_key: nextTriggerKey,
-          kind: "timed_task",
-          execute_at: new Date(nextFire + 15_000).toISOString(),
-          status: "pending",
-          payload: await encryptPayload(JSON.stringify(nextPayload), payloadKey),
-        }]),
-      }).catch(() => undefined);
-      // 同规则去重（服务端兜底）：冷场重连的下一发既可能由这里续排，也可能由
-      // 客户端重挂（切后台/回前台都会重新挂单）。两边并行时旧链不会消失——
-      // 曾出现同一条「长时间没消息」规则 2 分半内跑出 6 单（:0 / :0+ / :0++ /
-      // :1 / :1+ / :2），用户被连弹好几条通知。客户端虽有延迟清理，但依赖
-      // 页面还活着，App 被杀或长时间后台时根本不执行。
-      // 这里以规则为界清掉其它还挂着的 pending，只留刚挂上的这一单。
-      // 仅在本链还会继续（nextMerge.idleRepeat 仍在）时清理：若是最后一发，
-      // 服务端链到此结束，此时再删客户端的单会让这条规则彻底没有后续。
-      // trigger_key 形如 idle:<ruleId>:<n>，ruleId 内不含冒号，取最后一个冒号及之前即前缀。
-      if (nextMerge.idleRepeat && job.trigger_key.startsWith("idle:")) {
-        const rulePrefix = job.trigger_key.slice(0, job.trigger_key.lastIndexOf(":") + 1);
-        if (rulePrefix.length > "idle:".length) {
-          await rest(
-            `push_jobs?user_id=eq.${encodeURIComponent(job.user_id)}`
-            + `&trigger_key=like.${encodeURIComponent(`${rulePrefix}%`)}`
-            + `&trigger_key=neq.${encodeURIComponent(nextTriggerKey)}`
-            + "&status=eq.pending",
-            { method: "DELETE" },
-          ).catch(() => undefined);
-        }
-      }
-    }
-
-    await writeLifeTraceEvent("通知投递结束", pushErrors.length ? "life_delivery_partial_or_failed" : "life_delivery_completed", `通知通道成功计数 ${pushed}；失败数 ${pushErrors.length}；${pushErrors.slice(0, 3).join(" | ") || "无投递错误"}`, pushErrors.length ? "warning" : "info");
-    await finish("done", `generated, pushed ${pushed}${shortcutActionNote ? `, ${shortcutActionNote}` : ""}${pushErrors.length ? `, errors: ${pushErrors.slice(0, 3).join(" | ")}` : ""}`);
-  } catch (err) {
-    await finish("failed", err instanceof Error ? err.message : String(err));
-  }
+    await finish("done", `pushed ${pushed}${pushErrors.length ? `, errors: ${pushErrors.join("; ")}` : ""}${shortcutActionNote ? `, ${shortcutActionNote}` : ""}`);
   };
 
-  const work = runJob();
-  const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
-  if (edgeRuntime?.waitUntil) edgeRuntime.waitUntil(work);
-  else await work;
-  return new Response("accepted", { status: 200 });
+  try {
+    await runJob();
+  } catch (error) {
+    await finish("failed", error instanceof Error ? error.message : String(error));
+  }
 });
