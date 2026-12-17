@@ -133,9 +133,9 @@ async function decryptPayload(payload: EncryptedPayload, serviceKey: string): Pr
 /** 快照在 push_bridge_snapshots 里的保留 rule_id */
 const SCREEN_CHAT_SNAPSHOT_ID = "screen-chat";
 /** 快照请求体里的对话占位哨兵（客户端组装 prompt 时预埋；私有区字符包裹防撞） */
-const SCREEN_CHAT_SENTINEL = "SCREEN_CHAT_TURNS_TEXT";
+const SCREEN_CHAT_SENTINEL = "SCREEN_CHAT_TURNS_TEXT";
 /** 服务端在对话文本里预留的截图插入位（替换成图片附件或屏幕文字） */
-const IMAGE_MARKER = "SCREEN_CHAT_IMAGE_SLOT";
+const IMAGE_MARKER = "SCREEN_CHAT_IMAGE_SLOT";
 
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -241,7 +241,6 @@ function injectImageAtMarker(
   if (providerKind === "anthropic") {
     for (const message of Array.isArray(body.messages) ? body.messages : []) {
       const record = message as { content?: unknown };
-      // 简单文本消息的 content 是字符串：先升级成分段数组再注图
       if (typeof record.content === "string" && record.content.includes(marker)) {
         const split = splitText(record.content);
         if (!split) continue;
@@ -372,7 +371,22 @@ Deno.serve(async (request: Request) => {
   if (request.method !== "POST") return json({ ok: false, error: "只支持 POST。" }, 405);
 
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  
+  // 读取新版 SUPABASE_SECRET_KEYS（JSON 字典），取 default 字段
+  let serviceKey = "";
+  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
+  if (secretKeysJson) {
+    try {
+      const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
+      serviceKey = secretKeys.default || "";
+    } catch {
+      // 解析失败降级到旧环境变量（兼容过渡期）
+      serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    }
+  } else {
+    serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  }
+  
   if (!supabaseUrl || !serviceKey) return json({ ok: false, error: "Supabase 环境缺失。" }, 503);
 
   const restHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
