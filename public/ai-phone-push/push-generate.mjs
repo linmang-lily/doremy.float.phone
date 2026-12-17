@@ -1275,7 +1275,7 @@ Deno.serve(async (req: Request) => {
     /**
      * 邮件模式的触发信请站点代发。个人云自己发不了信——RESEND_API_KEY 和
      * REALITY_BRIDGE_EMAIL_FROM 是站点的环境变量，用户的 Supabase 边缘函数里
-     * 没有也不应该有。命令行、结果回传、续跑快照全部留在本项目，站点只发那封信。
+     * 没有也不该有。命令行、结果回传、续跑快照全部留在本项目，站点只发那封信。
      * 失败一律只回一句 note：邮件没发出去不该让整个生成任务失败。
      */
     const deliverShortcutEmailViaSite = async (input: {
@@ -1817,7 +1817,7 @@ Deno.serve(async (req: Request) => {
       }).catch(() => undefined);
     }
 
-    // 第一轮正文已经落库并完成推送后，再发"运行快捷指令"通知。用户看到的
+    // 第一轮正文已经落库并完成推送后，再发“运行快捷指令”通知。用户看到的
     // 顺序稳定为：角色先说话 → 运行动作 → 结果回来后角色再说话。
     await deliverDeferredShortcut();
 
