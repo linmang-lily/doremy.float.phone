@@ -387,7 +387,6 @@ function scheduleDue(rule: ServerBridgeRule, now: Date, lastRunAt: number): bool
 }
 
 
-
 type RuleSnapshot = {
   replyRequest?: { url: string; headers: Record<string, string>; body: Record<string, unknown>; providerKind: ProviderKind };
   processRequest?: { url: string; headers: Record<string, string>; body: Record<string, unknown>; providerKind: ProviderKind };
@@ -660,7 +659,6 @@ Deno.serve(async (req: Request) => {
       return;
     }
 
-
     const [subsResponse, shellSubsResponse] = await Promise.all([
       rest(`push_subscriptions?user_id=eq.${encodeURIComponent(job.user_id)}&select=endpoint,p256dh,auth&limit=50`),
       // Personal-cloud jobs use OWNER_ID(owner), while the Android Shell subscription
@@ -923,7 +921,6 @@ Deno.serve(async (req: Request) => {
       snapshotCache.set(ruleId, parsed);
       return parsed;
     };
-
 
     const ruleRuns: Record<string, string> = { ...(config.rule_runs || {}) };
     const today = new Date().toISOString().slice(0, 10);
