@@ -711,7 +711,8 @@ Deno.serve(async (req: Request) => {
           job_id: job.id,
         }]),
       }).catch(() => undefined);
-    };    await writeLifeTraceEvent("生成任务启动", "life_generation_started", "云端生成器已领取生活任务，开始验证最新快照和角色运行态。");
+    };
+    await writeLifeTraceEvent("生成任务启动", "life_generation_started", "云端生成器已领取生活任务，开始验证最新快照和角色运行态。");
 
     if (payload.merge?.lifeScene) {
       if (!lifeSceneMeta?.sceneId || !lifeSceneMeta.characterId) {
@@ -1212,7 +1213,7 @@ Deno.serve(async (req: Request) => {
 
     // ── 离线来电：复用小手机既有的通话协议，并兼容已经预约的旧任务 ──
     // 仅在回复开头 200 字内识别严格的「我（向某人）发起了语音通话」标签，
-    // 普通叙述中的"某人发起了通话"不会误触发。标签从正文剥离，不进聊天记录。
+    // 普通叙述中的“某人发起了通话”不会误触发。标签从正文剥离，不进聊天记录。
     const callMarkers = [
       /\[我向[^\]\r\n]{1,80}发起了语音通话\]/,
       /【我向[^】\r\n]{1,80}发起了语音通话】/,
@@ -1274,7 +1275,7 @@ Deno.serve(async (req: Request) => {
     /**
      * 邮件模式的触发信请站点代发。个人云自己发不了信——RESEND_API_KEY 和
      * REALITY_BRIDGE_EMAIL_FROM 是站点的环境变量，用户的 Supabase 边缘函数里
-     * 没有也不该有。命令行、结果回传、续跑快照全部留在本项目，站点只发那封信。
+     * 没有也不应该有。命令行、结果回传、续跑快照全部留在本项目，站点只发那封信。
      * 失败一律只回一句 note：邮件没发出去不该让整个生成任务失败。
      */
     const deliverShortcutEmailViaSite = async (input: {
@@ -1385,7 +1386,7 @@ Deno.serve(async (req: Request) => {
       }
     };
     // shortcut_resume 已经是一次动作结果后的第二轮，禁止它再次解析动作标记，
-    // 避免模型不守"不要重复执行"提示时形成递归快捷动作。
+    // 避免模型不守“不要重复执行”提示时形成递归快捷动作。
     if (!payload.shortcut) {
       const markerMatch = rawText.match(SHORTCUT_MARKER_RE);
       if (markerMatch) {
@@ -1556,7 +1557,9 @@ Deno.serve(async (req: Request) => {
       rawText = rawText.replace(/【快捷动作[：:][^】\n]{1,60}】/g, "").replace(/\n{3,}/g, "\n\n").trim();
       if (!rawText) rawText = "……";
     }
-    if (shortcutActionNote) await progress(shortcutActionNote);    // ── 离线改送微信：普通任务由 AI 首行【发到微信】选择；真实微信快捷动作
+    if (shortcutActionNote) await progress(shortcutActionNote);
+
+    // ── 离线改送微信：普通任务由 AI 首行【发到微信】选择；真实微信快捷动作
     // 的结果续跑使用 force，保证第二轮无需模型再次决定渠道也回到同一 bot。 ──
     const WEIXIN_MARKER = "【发到微信】";
     let deliveredViaWeixin = false;
