@@ -1,0 +1,71 @@
+name: Sync personal push dist
+
+# 手动触发：运行 scripts/build-personal-push-dist.mjs（copyFileSync 字节级复制
+# supabase/functions/*/index.ts → public/ai-phone-push/*.mjs 与 schema.sql），
+# 用 check-personal-push-dist.mjs 校验通过后提交。只提交 public/ai-phone-push/，
+# 不改业务代码；两个脚本只用 Node 内置模块，无需 npm install。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-personal-push-dist
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build personal push dist (byte-exact copy)
+        run: node scripts/build-personal-push-dist.mjs
+
+      - name: Verify dist matches sources
+        run: node scripts/check-personal-push-dist.mjs
+
+      - name: Show changes
+        run: |
+          git status --porcelain -- public/ai-phone-push/
+          git diff --stat -- public/ai-phone-push/
+
+      - name: Commit and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- public/ai-phone-push/)" ]; then
+            echo "构建产物已与源文件一致，无需提交。"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- public/ai-phone-push/
+          git commit -m "chore: 同步个人离线推送部署包（build-personal-push-dist 字节级复制）"
+
+          if git push origin HEAD:main; then
+            echo "已直接推送到 main。"
+            exit 0
+          fi
+
+          echo "直接推送 main 失败（可能受分支保护），改为新建分支并开 PR。"
+          branch="chore/sync-personal-push-dist-${GITHUB_RUN_ID}"
+          git push origin "HEAD:refs/heads/${branch}"
+          if gh pr create --base main --head "${branch}" \
+              --title "chore: 同步个人离线推送部署包" \
+              --body "由工作流 ${GITHUB_WORKFLOW} 第 ${GITHUB_RUN_NUMBER} 次运行生成：node scripts/build-personal-push-dist.mjs 字节级复制，check-personal-push-dist.mjs 已通过。只改动 public/ai-phone-push/。"; then
+            echo "PR 已创建。"
+          else
+            echo "::warning::分支 ${branch} 已推送，但创建 PR 失败。请在 Settings → Actions → General 勾选「Allow GitHub Actions to create and approve pull requests」，或手动从该分支开 PR。"
+          fi
