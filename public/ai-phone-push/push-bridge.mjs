@@ -131,7 +131,7 @@ async function sendWebPushRaw(
  *  既不知道图回没回来，也不知道自己为什么看不见。 */
 const SHORTCUT_VISION_OFF_NOTE = "（系统记录：未配置或未启用图像识别，本轮回传的图片没有交给你；请结合上一条的文字内容回应。）";
 
-const BRIDGE_EVENT_SENTINEL = "BRIDGE_EVENT_TEXT";
+const BRIDGE_EVENT_SENTINEL = "BRIDGE_EVENT_TEXT";
 
 function stripHallucinatedTimestamps(text: string): string {
   return text

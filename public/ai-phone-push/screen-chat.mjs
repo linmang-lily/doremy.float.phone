@@ -133,9 +133,9 @@ async function decryptPayload(payload: EncryptedPayload, serviceKey: string): Pr
 /** 快照在 push_bridge_snapshots 里的保留 rule_id */
 const SCREEN_CHAT_SNAPSHOT_ID = "screen-chat";
 /** 快照请求体里的对话占位哨兵（客户端组装 prompt 时预埋；私有区字符包裹防撞） */
-const SCREEN_CHAT_SENTINEL = "SCREEN_CHAT_TURNS_TEXT";
+const SCREEN_CHAT_SENTINEL = "SCREEN_CHAT_TURNS_TEXT";
 /** 服务端在对话文本里预留的截图插入位（替换成图片附件或屏幕文字） */
-const IMAGE_MARKER = "SCREEN_CHAT_IMAGE_SLOT";
+const IMAGE_MARKER = "SCREEN_CHAT_IMAGE_SLOT";
 
 const MAX_BODY_BYTES = 3 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
