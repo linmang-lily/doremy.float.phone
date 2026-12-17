@@ -507,6 +507,7 @@ Deno.serve(async (req: Request) => {
     method: "PATCH",
     body: JSON.stringify({ status, result_note: note.slice(0, 300), updated_at: new Date().toISOString() }),
   }).catch(() => undefined);
+
   // pg_net 的请求超时只有几秒：必须立即响应，重活放进 waitUntil 后台继续。
   const runJob = async (): Promise<void> => {
   try {
@@ -659,8 +660,11 @@ Deno.serve(async (req: Request) => {
       return;
     }
 
+
     const [subsResponse, shellSubsResponse] = await Promise.all([
       rest(`push_subscriptions?user_id=eq.${encodeURIComponent(job.user_id)}&select=endpoint,p256dh,auth&limit=50`),
+      // Personal-cloud jobs use OWNER_ID(owner), while the Android Shell subscription
+      // is registered by the site account ID. Discover shell topics by endpoint, not job.user_id.
       rest("push_subscriptions?endpoint=like.shell:*&select=endpoint,p256dh,auth&limit=50"),
     ]);
     const accountSubs = subsResponse.ok ? await subsResponse.json() as SubscriptionRow[] : [];
@@ -698,6 +702,7 @@ Deno.serve(async (req: Request) => {
         ...(metadata.characterName ? { characterName: metadata.characterName } : {}),
       };
 
+      // Android Shell Realtime topics are derived from shell:<site-account-id> endpoints.
       if (shellTopics.length > 0) {
         try {
           const response = await fetch(`${supabaseUrl}/realtime/v1/api/broadcast`, {
@@ -718,6 +723,7 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      // Browser subscriptions keep the existing VAPID/Web Push path.
       if (webSubs.length > 0) {
         if (!vapid) {
           pushErrors.push("web push VAPID config unavailable");
@@ -739,6 +745,7 @@ Deno.serve(async (req: Request) => {
       }
     };
 
+    // 经本项目网关创建快捷命令并推送「运行」通知（声明式，点通知即拉起快捷指令）
     const sendShortcutCreate = async (
       action: Record<string, unknown>,
       deferDelivery = false,
@@ -759,6 +766,8 @@ Deno.serve(async (req: Request) => {
             shortcutName: String(action.shortcutName ?? ""),
             arguments: args,
             resultMode: String(action.resultMode ?? "none"),
+            // 此前漏传 deliveryMode，网关一律按 push 建行：配了「邮件自动执行」的
+            // 动作走现实桥也会退化成要点按的通知
             deliveryMode: String(action.deliveryMode ?? "push") === "email" ? "email" : "push",
             expiresInSeconds: Number(action.expiresInSeconds) || undefined,
             deferDelivery,
@@ -788,7 +797,8 @@ Deno.serve(async (req: Request) => {
         return { ok: false, commandId: "", resultUrl: "", note: `快捷动作「${actionName}」发送失败：${(err instanceof Error ? err.message : String(err)).slice(0, 80)}` };
       }
     };
-
+    /** 邮件模式的触发信请站点凭 site_bridge_token 代发：个人云没有发信服务，
+     *  网关对邮件命令也只建行不投递（与 push-generate 的同名逻辑一致）。 */
     const deliverBridgeShortcutEmailViaSite = async (
       userId: string,
       input: { commandId: string; resultUrl: string; actionId: string; actionName: string; args: Record<string, unknown> },
@@ -857,6 +867,7 @@ Deno.serve(async (req: Request) => {
       ? config.shortcut_actions as Array<Record<string, unknown>>
       : [];
 
+    // 借微信云助手把文本送到用户微信（send-text 动作，部署密钥鉴权）
     const sendWeixinText = async (
       botId: string,
       text: string,
@@ -916,6 +927,8 @@ Deno.serve(async (req: Request) => {
 
     const ruleRuns: Record<string, string> = { ...(config.rule_runs || {}) };
     const today = new Date().toISOString().slice(0, 10);
+    // 每日回话不设上限（曾默认 20 次/天、无 UI 可调、超限静默不回话，已按需求取消）。
+    // daily_count 照常记账，仅作统计与排查。
     let dailyCount = config.daily_count?.day === today ? Number(config.daily_count.count) || 0 : 0;
 
     const outboxRows: Record<string, unknown>[] = [];
@@ -978,10 +991,13 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        // 角色需要回应时，只发送角色回复，不先推送原始事件。
         if (rule.notify && !rule.chat?.requestReply && !item.notifyAlreadyShown) {
           await sendPush(`现实桥 · ${item.type}`, processed, `bridge-notify-${item.id}`, item.id);
         }
 
+        // 出站快捷动作（规则勾选）：命中即由服务端直接发出运行通知。
+        // 整条链都在用户自己的 Supabase 里。
         let shortcutNote = "";
         if (rule.shortcut?.shortcutName) {
           const directAction = rule.shortcut as unknown as Record<string, unknown>;
@@ -1016,6 +1032,7 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        // 在线角色生成失败时，用预先编辑的离线话术兜底；绝不退回原始 payload。
         if (rule.chat?.requestReply && !replyRaw && subs.length > 0) {
           const offlineReplies = Array.isArray(rule.offlineReplies)
             ? rule.offlineReplies.map((line: unknown) => String(line ?? '').trim()).filter(Boolean)
@@ -1025,16 +1042,23 @@ Deno.serve(async (req: Request) => {
             replyRaw = picked.replaceAll('{payload}', processed).replaceAll('{type}', item.type).slice(0, 360);
           }
         }
-
+        // 角色离线自主调用：回复里输出【快捷动作：名称】即按目录匹配执行，
+        // 标记从正文剥离（不进聊天记录）。每次生成最多执行一个。
+        // 与 push-generate 同一套标记：带参数的【快捷动作：名称({...})】也要认
+        //（参数允许换行）——老正则会把括号连参数当成动作名，目录匹配必然落空。
         let deferredAiShortcutCommandId = "";
         let deferredAiShortcutName = "";
         let deferredAiShortcutEmail: { commandId: string; resultUrl: string; actionId: string; actionName: string; args: Record<string, unknown> } | null = null;
+        // 实际执行过的快捷动作标记（原文+在剥离后正文中的位置）：随 outbox 带回
+        // 小手机，在原始位置落一对 tool_call/tool_notice——上下文里是标记原文，
+        // 角色下一轮才知道自己传过什么参数（否则「换一首歌」会换出同一首）
         let executedShortcutMarker: { text: string; insertAt: number; name: string } | null = null;
         if (replyRaw) {
           const markerMatch = replyRaw.match(/【快捷动作[：:]\s*([^(（）)】\n]{1,60}?)\s*(?:[(（]([\s\S]{0,2000}?)[)）])?\s*】/);
           if (markerMatch) {
             const markerStripRe = /【快捷动作[：:]\s*[^(（）)】\n]{1,60}?\s*(?:[(（][\s\S]{0,2000}?[)）])?\s*】/g;
             const markerText = markerMatch[0];
+            // 标记在剥离后正文中的原始位置：对前缀做同一套清洗后取长度（尾部 trim 不影响前缀）
             const cleanedPrefix = replyRaw.slice(0, markerMatch.index ?? 0)
               .replace(markerStripRe, "")
               .replace(/\n{3,}/g, "\n\n")
@@ -1045,6 +1069,8 @@ Deno.serve(async (req: Request) => {
             if (!replyRaw) replyRaw = "……";
             const markerInsertAt = Math.min(cleanedPrefix.length, replyRaw.length);
             const wanted = markerMatch[1].trim();
+            // 括号里的 JSON 参数写坏了就当没带——宁可少传，也不要整条动作失败。
+            // 模型爱用全角标点（中文引号/冒号/逗号），原文解析失败就按归一化后的再试一次。
             let wantedArgs: Record<string, unknown> = {};
             const rawArgs = (markerMatch[2] ?? "").trim();
             if (rawArgs) {
@@ -1062,6 +1088,8 @@ Deno.serve(async (req: Request) => {
             const catalogAction = shortcutCatalog.find(entry => String(entry.name ?? "") === wanted);
             let aiNote = `快捷动作「${wanted}」不存在或未启用`;
             if (catalogAction) {
+              // 需回传结果的动作：武装 shortcut_resume 续跑——把桥事件文本和
+              // 刚生成的回复代入续跑快照；结果回传后由 push-generate 生成下一轮。
               const resultMode = String(catalogAction.resultMode ?? "none");
               const snapshot = await loadSnapshot(rule.id);
               const continuation = snapshot?.shortcutContinuation;
@@ -1073,6 +1101,7 @@ Deno.serve(async (req: Request) => {
               if (created.ok && created.commandId) {
                 executedShortcutMarker = { text: markerText, insertAt: markerInsertAt, name: wanted };
               }
+              // 邮件模式且不挂续跑：立刻请站点代发触发信（网关只建行不发信）
               if (created.ok && created.commandId && wantedDeliveryMode === "email" && !(canContinue && continuation)) {
                 const emailDelivered = await deliverBridgeShortcutEmailViaSite(job.user_id, {
                   commandId: created.commandId,
@@ -1089,6 +1118,8 @@ Deno.serve(async (req: Request) => {
                   contBodyJson = substituteSentinel(contBodyJson, BRIDGE_EVENT_SENTINEL, processed);
                   contBodyJson = substituteSentinel(contBodyJson, continuation.replyMarker, replyRaw);
                   const isImage = resultMode === "image";
+                  // 识图关着就不送图：送了轻则被模型忽略，重则接口直接 400 让整个
+                  // 第二轮失败。图片位改放一句说明，附带文字仍经 resultMarker 抵达。
                   const canSendImage = isImage && continuation.visionEnabled !== false;
                   if (!canSendImage && continuation.imageMarker) {
                     contBodyJson = substituteSentinel(
@@ -1164,6 +1195,8 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        // 离线改送微信：AI 首行输出【发到微信】则借微信云助手发送；
+        // 成功后回复归属微信会话（不写回箱正文、不推网页通知），失败回落普通推送。
         let deliveredViaWeixin = false;
         if (replyRaw) {
           const WEIXIN_MARKER = "【发到微信】";
@@ -1171,6 +1204,7 @@ Deno.serve(async (req: Request) => {
           if (markerAt >= 0) {
             replyRaw = (replyRaw.slice(0, markerAt) + replyRaw.slice(markerAt + WEIXIN_MARKER.length)).trim();
             if (!replyRaw) replyRaw = "……";
+            // 微信标记被剥掉后，快捷动作标记的还原位置要跟着前移（消费端还会钳位兜底）
             if (executedShortcutMarker && markerAt < executedShortcutMarker.insertAt) {
               executedShortcutMarker.insertAt = Math.max(0, executedShortcutMarker.insertAt - WEIXIN_MARKER.length);
             }
@@ -1191,6 +1225,8 @@ Deno.serve(async (req: Request) => {
         }
 
         if (await hasLocalFallbackReceipt(item.id)) {
+          // Native local fallback already wrote the assistant message. Do not persist
+          // a second cloud-generated reply for the same event.
           replyRaw = "";
           item.notifyAlreadyShown = true;
         }
