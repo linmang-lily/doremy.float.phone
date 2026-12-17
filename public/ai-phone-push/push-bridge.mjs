@@ -387,6 +387,7 @@ function scheduleDue(rule: ServerBridgeRule, now: Date, lastRunAt: number): bool
 }
 
 
+
 type RuleSnapshot = {
   replyRequest?: { url: string; headers: Record<string, string>; body: Record<string, unknown>; providerKind: ProviderKind };
   processRequest?: { url: string; headers: Record<string, string>; body: Record<string, unknown>; providerKind: ProviderKind };
@@ -921,6 +922,7 @@ Deno.serve(async (req: Request) => {
       snapshotCache.set(ruleId, parsed);
       return parsed;
     };
+
 
     const ruleRuns: Record<string, string> = { ...(config.rule_runs || {}) };
     const today = new Date().toISOString().slice(0, 10);
