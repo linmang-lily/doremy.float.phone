@@ -459,19 +459,19 @@ async function callLlm(
 Deno.serve(async (req: Request) => {
   const supabaseUrl = (Deno.env.get("SUPABASE_URL") || "").replace(/\/$/, "");
   
-  // 读取新版 SUPABASE_SECRET_KEYS（JSON 字典），取 default 字段
-  let serviceKey = "";
-  const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
-  if (secretKeysJson) {
-    try {
-      const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
-      serviceKey = secretKeys.default || "";
-    } catch {
-      // 解析失败降级到旧环境变量（兼容过渡期）
-      serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  // 优先读取旧版 SUPABASE_SERVICE_ROLE_KEY（eyJ... service_role JWT）
+  // 仅当旧版不存在时降级到新版 SUPABASE_SECRET_KEYS.default（sb_secret_ key）
+  let serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  if (!serviceKey) {
+    const secretKeysJson = Deno.env.get("SUPABASE_SECRET_KEYS") || "";
+    if (secretKeysJson) {
+      try {
+        const secretKeys = JSON.parse(secretKeysJson) as Record<string, string>;
+        serviceKey = secretKeys.default || "";
+      } catch {
+        // 解析失败，serviceKey 保持空
+      }
     }
-  } else {
-    serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   }
   
   if (!supabaseUrl || !serviceKey) return new Response("missing env", { status: 200 });
@@ -479,7 +479,7 @@ Deno.serve(async (req: Request) => {
   const { jobId, token } = await req.json().catch(() => ({})) as { jobId?: string; token?: string };
   if (!jobId || !token) return new Response("bad request", { status: 400 });
 
-  const restHeaders = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
+  const restHeaders = { apikey: serviceKey, "Content-Type": "application/json" };
   const rest = (path: string, init?: RequestInit) => fetch(`${supabaseUrl}/rest/v1/${path}`, {
     ...init,
     headers: { ...restHeaders, ...(init?.headers ?? {}) },
